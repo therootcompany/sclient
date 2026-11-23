@@ -65,11 +65,64 @@ builds:
       - v3
       - v4
 
+  - id: ssh-tls-proxy
+    main: ./cmd/ssh-tls-proxy/
+    binary: ssh-tls-proxy
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - freebsd
+      - netbsd
+      - openbsd
+    goarch:
+      - 386
+      - amd64
+      - arm
+      - arm64
+    goarm:
+      - 6
+      - 7
+    goamd64:
+      - v1
+      - v2
+      - v3
+      - v4
+
+  - id: ssh-tls-proxy-windows
+    main: ./cmd/ssh-tls-proxy/
+    binary: ssh-tls-proxy
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - windows
+    goarch:
+      - 386
+      - amd64
+      - arm64
+    goamd64:
+      - v1
+      - v2
+      - v3
+      - v4
+
 archives:
   - id: sclient
     ids:
       - sclient
       - sclient-windows
+    formats:
+      - tar.zst
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+  - id: ssh-tls-proxy
+    ids:
+      - ssh-tls-proxy
+      - ssh-tls-proxy-windows
     formats:
       - tar.zst
     format_overrides:

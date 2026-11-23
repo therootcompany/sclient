@@ -31,6 +31,17 @@ host" must be a real machine.
 | `tls-999-999-999-999.vms.example.net` | wildcard name, no route | any made-up guest id | "no usable server"; every candidate indented; exit 1 |
 | `192.168.1.101` | plain ssh host, no TLS route | any LAN host running sshd | ssh wins; an undeclared version string is accepted - the host check is opt-in |
 
+## ssh-tls-proxy
+
+The same probe with SSH-only defaults.
+
+| run | expect |
+|---|---|
+| `ssh -o ProxyCommand='ssh-tls-proxy --ssh-port %p %h:443' example.com` | "no usable server" report, ssh's closing line, ssh exits 255 |
+| `ssh-tls-proxy --tcp-timeout 2 --ssh-port 22 example.com:443` (piped) | tls 443 loses the ALPN gate, ssh 22 times out, exit 1 |
+| `ssh-tls-proxy --ssh-port 0 example.com:443` | usage error, exit 2 |
+| `ssh-tls-proxy --listen 127.0.0.1:2222 example.com:443` | `[listening] ... <= example.com:443`; exit 1 if the port is taken |
+
 ## What every case proves
 
 - pipe vs listener: a forwarded port prints `[listening]` and a `[connect]`
