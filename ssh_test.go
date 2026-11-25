@@ -370,8 +370,8 @@ func TestProbeRefusesSilentPeers(t *testing.T) {
 	if strings.Contains(report, "closed network connection") {
 		t.Errorf("the version string write lost the race with the probe deadline: %q", report)
 	}
-	if !strings.Contains(report, "read version string") {
-		t.Errorf("report = %q, want a version string read failure", report)
+	if !strings.Contains(report, "version string timed out") {
+		t.Errorf("report = %q, want the version string timeout", report)
 	}
 }
 

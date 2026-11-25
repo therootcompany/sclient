@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -66,22 +67,35 @@ const (
 )
 
 var (
+	errConnectTimeout   = errors.New("connect timed out")
+	errHandshakeTimeout = errors.New("handshake timed out")
+	errHandshakeFailed  = errors.New("handshake failed")
 	// errProbeDeadline marks a cancel that came from the probe deadline - the
 	// outer timeout or the grace period - rather than from the caller.
 	errProbeDeadline = errors.New("probe deadline passed")
 )
 
-// dialError: a dial cut by its deadline reads as a timeout, not a cancellation.
-func dialError(err error, elapsed time.Duration, ctx context.Context) error {
-	timeout := fmt.Errorf("timed out after %s", elapsedText(elapsed))
-	switch ctx.Err() {
-	case context.DeadlineExceeded:
-		return timeout
-	case context.Canceled:
-		if errors.Is(context.Cause(ctx), errProbeDeadline) {
-			return timeout
-		}
-		return fmt.Errorf("canceled after %s", elapsedText(elapsed))
+// handshakeFailure names the cause of a handshake that never completed, so the
+// caller sees the phase and the reason instead of Go's jargon.
+func handshakeFailure(err error) error {
+	if errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) {
+		return fmt.Errorf("%w: server closed the connection", errHandshakeFailed)
+	}
+	return fmt.Errorf("%w: %s", errHandshakeFailed, err)
+}
+
+// dialError names the phase of a dial that never finished and how long it took.
+// Every phase runs under its own context, so a deadline belongs to the phase and
+// not to the transport - the net package reports a timeout in a couple of shapes,
+// all of them "i/o timeout".
+func dialError(sentinel error, err error, elapsed time.Duration, ctx context.Context) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(context.Cause(ctx), errProbeDeadline):
+		return fmt.Errorf("%w after %s", sentinel, elapsedText(elapsed))
+	case errors.Is(ctx.Err(), context.Canceled):
+		return fmt.Errorf("%w after %s", context.Canceled, elapsedText(elapsed))
 	}
 	return err
 }
@@ -108,14 +122,14 @@ func (t *Tunnel) connectTimeout() time.Duration {
 }
 
 func (t *Tunnel) connect(ctx context.Context, address string) (net.Conn, error) {
-	return (&net.Dialer{Timeout: t.connectTimeout()}).DialContext(ctx, "tcp", address)
+	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }
 
 func (t *Tunnel) handshake(ctx context.Context, conn net.Conn, protos []string) (*tls.Conn, error) {
 	remote := tls.Client(conn, t.tlsConfig(protos))
 	if err := remote.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, handshakeFailure(err)
 	}
 	return remote, nil
 }
@@ -123,19 +137,23 @@ func (t *Tunnel) handshake(ctx context.Context, conn net.Conn, protos []string) 
 // dial connects, then handshakes, each under its own deadline.
 func (t *Tunnel) dial(ctx context.Context, protos []string) (*tls.Conn, error) {
 	connect := t.connectTimeout()
-	ctx, cancel := context.WithTimeout(ctx, connect+t.handshakeDeadline(connect))
-	defer cancel()
+	connectCtx, cancelConnect := context.WithTimeout(ctx, connect)
+	defer cancelConnect()
 
 	start := time.Now()
-	conn, err := t.connect(ctx, t.Remote())
+	conn, err := t.connect(connectCtx, t.Remote())
 	if err != nil {
-		return nil, err
+		return nil, dialError(errConnectTimeout, err, time.Since(start), connectCtx)
 	}
 
-	handshake, cancelHandshake := context.WithTimeout(ctx, t.handshakeDeadline(time.Since(start)))
+	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, t.handshakeDeadline(time.Since(start)))
 	defer cancelHandshake()
 
-	return t.handshake(handshake, conn, protos)
+	remote, err := t.handshake(handshakeCtx, conn, protos)
+	if err != nil {
+		return nil, dialError(errHandshakeTimeout, err, time.Since(start), handshakeCtx)
+	}
+	return remote, nil
 }
 
 // DialAndListen connects to the remote address, then listens locally; each local

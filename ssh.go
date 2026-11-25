@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,7 +248,7 @@ func (t *Tunnel) candidateSSH(ctx context.Context, address string, port int, cli
 	defer cancelConnect()
 	conn, err := t.connect(connectCtx, address)
 	if err != nil {
-		c.err = dialError(err, time.Since(start), connectCtx)
+		c.err = dialError(errConnectTimeout, err, time.Since(start), connectCtx)
 		return c
 	}
 	if onConnected != nil {
@@ -270,7 +271,7 @@ func (t *Tunnel) candidateTLS(sessionCtx context.Context, probeCtx context.Conte
 	defer cancelConnect()
 	conn, err := t.connect(connectCtx, address)
 	if err != nil {
-		c.err = dialError(err, time.Since(start), connectCtx)
+		c.err = dialError(errConnectTimeout, err, time.Since(start), connectCtx)
 		return c
 	}
 	if onConnected != nil {
@@ -291,7 +292,7 @@ func (t *Tunnel) candidateTLS(sessionCtx context.Context, probeCtx context.Conte
 
 	remote, err := t.handshake(handshake, conn, t.NextProtos)
 	if err != nil {
-		c.err = dialError(err, time.Since(start), handshake)
+		c.err = dialError(errHandshakeTimeout, err, time.Since(start), handshake)
 		return c
 	}
 
@@ -316,7 +317,8 @@ func (t *Tunnel) candidateTLS(sessionCtx context.Context, probeCtx context.Conte
 // applies the host check. A candidate that comes back with err set is not usable.
 func exchangeVersionStrings(c *sshCandidate, want, clientVersionString string, connect, remaining time.Duration, say func(string, ...any)) *sshCandidate {
 	timeout := versionStringTimeout(connect, remaining)
-	_ = c.conn.SetReadDeadline(time.Now().Add(timeout - versionStringReadMargin))
+	start := time.Now()
+	_ = c.conn.SetReadDeadline(start.Add(timeout - versionStringReadMargin))
 	defer c.conn.SetReadDeadline(time.Time{})
 
 	if err := writeVersionString(c.conn, clientVersionString); err != nil {
@@ -327,7 +329,11 @@ func exchangeVersionStrings(c *sshCandidate, want, clientVersionString string, c
 
 	line, err := readVersionString(c.reader)
 	if err != nil {
-		c.err = err
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			c.err = fmt.Errorf("version string timed out after %s", elapsedText(time.Since(start)))
+		} else {
+			c.err = err
+		}
 		_ = c.conn.Close()
 		return c
 	}

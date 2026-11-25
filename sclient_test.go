@@ -764,13 +764,76 @@ func TestDialHonorsTLSDeadline(t *testing.T) {
 			_ = conn.Close()
 			t.Fatalf("dial(%s): the handshake never timed out", tun.Remote())
 		}
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("dial: got %v, want a deadline exceeded", err)
+		if !errors.Is(err, errHandshakeTimeout) {
+			t.Errorf("dial: got %v, want the handshake deadline", err)
 		}
 		// The handshake deadline fired, not the 5s connect default.
 		if elapsed > time.Second {
 			t.Errorf("dial: took %s, want well under the %s connect default", elapsed, defaultTCPDeadline)
 		}
+	}
+}
+
+func TestDialHandshakeFailed(t *testing.T) {
+	port := testserver.CloseImmediately(t)
+
+	tun := &Tunnel{RemoteAddress: "127.0.0.1", RemotePort: port, InsecureSkipVerify: true}
+	_, err := tun.dial(context.Background(), nil)
+	if err == nil {
+		t.Fatal("dial: the handshake never failed")
+	}
+	if !errors.Is(err, errHandshakeFailed) {
+		t.Errorf("dial: got %v, want the handshake failure", err)
+	}
+	want := "handshake failed: server closed the connection"
+	if got := err.Error(); got != want {
+		t.Errorf("dial: got %q, want %q", got, want)
+	}
+}
+
+// A dial that never finished names the phase that died, in the same words the
+// probe report uses.
+func TestDialErrorNamesThePhase(t *testing.T) {
+	deadline, cancelDeadline := context.WithTimeout(context.Background(), 2*time.Millisecond)
+	defer cancelDeadline()
+	time.Sleep(10 * time.Millisecond)
+
+	canceled, cancelCanceled := context.WithCancel(context.Background())
+	defer cancelCanceled()
+	cancelCanceled()
+
+	probeDeadline, cancelProbe := context.WithCancelCause(context.Background())
+	defer cancelProbe(nil)
+	cancelProbe(errProbeDeadline)
+
+	cases := []struct {
+		ctx      context.Context
+		sentinel error
+		want     string
+	}{
+		{deadline, errConnectTimeout, "connect timed out after 1ms"},
+		{deadline, errHandshakeTimeout, "handshake timed out after 1ms"},
+		{canceled, errConnectTimeout, "context canceled after 1ms"},
+		{probeDeadline, errConnectTimeout, "connect timed out after 1ms"},
+	}
+
+	for _, c := range cases {
+		got := dialError(c.sentinel, errors.New("i/o timeout"), time.Millisecond, c.ctx)
+		if got.Error() != c.want {
+			t.Errorf("dialError(%s): got %q, want %q", c.ctx.Err(), got.Error(), c.want)
+		}
+	}
+
+	// A dial that was never bounded reports the error as it came.
+	open, cancelOpen := context.WithCancel(context.Background())
+	defer cancelOpen()
+	if got := dialError(errConnectTimeout, errors.New("connection refused"), time.Millisecond, open); got.Error() != "connection refused" {
+		t.Errorf("dialError with no deadline: got %q, want the error itself", got.Error())
+	}
+
+	// The cancel stays a cancel, so the command can tell it from a failure.
+	if !errors.Is(dialError(errConnectTimeout, context.Canceled, time.Millisecond, canceled), context.Canceled) {
+		t.Error("a canceled dial no longer reports context.Canceled")
 	}
 }
 

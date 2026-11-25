@@ -172,7 +172,7 @@ ssh -o ProxyCommand='sclient --ssh-port %p %h:443' example.com
   ```
   sclient: example.com: no usable server
     tls 443: version string "SSH-2.0-OpenSSH_9.6 host:other.example.net" excludes "example.com"
-    ssh 22: timed out after 1.2s
+    ssh 22: connect timed out after 1.2s
   ```
 
   A session piped to ssh (`ProxyCommand`) also gets ssh's own closing line, so the
