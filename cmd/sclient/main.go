@@ -63,16 +63,19 @@ func parseBuildDate(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unrecognized build date %q", raw)
 }
 
+// MainConfig is the command: the flags the operator gave, and the writer the
+// command speaks through. The tunnel holds only connection state.
 type MainConfig struct {
 	alpn       string
 	insecure   bool
 	servername string
 	silent     bool
-	stderr     string
+	stderrPath string
 	tcpTimeout float64
 	tlsTimeout float64
 	remote     string
 	local      string
+	stderr     io.Writer
 }
 
 func shortCommit(c string) string {
@@ -166,7 +169,7 @@ func main() {
 	fs.StringVar(&cfg.servername, "servername", "", "specify a servername different from <remote> (to disable SNI use an IP as <remote> and do not use this option)")
 	fs.BoolVar(&cfg.insecure, "insecure", false, "ignore bad TLS (SSL/HTTPS) certificates")
 	fs.BoolVar(&cfg.silent, "silent", false, "less verbose output")
-	fs.StringVar(&cfg.stderr, "stderr", "", "where diagnostics go, ex sclient.log or /dev/null")
+	fs.StringVar(&cfg.stderrPath, "stderr", "", "where diagnostics go, ex sclient.log or /dev/null")
 	fs.Float64Var(&cfg.tcpTimeout, "tcp-timeout", 0, "seconds for the TCP connect, DNS included (0 = default, 5s)")
 	fs.Float64Var(&cfg.tlsTimeout, "tls-timeout", 0, "seconds for the TLS handshake (0 = auto, 3x the connect)")
 	_ = fs.Bool("V", false, "print the version and exit")
@@ -193,7 +196,8 @@ func main() {
 	}
 
 	// stdout is the payload; --stderr says where the rest goes.
-	os.Stderr = stderrTarget(cfg.stderr)
+	os.Stderr = stderrTarget(cfg.stderrPath)
+	cfg.stderr = os.Stderr
 
 	switch args := fs.Args(); len(args) {
 	case 2:
@@ -214,7 +218,6 @@ func main() {
 	tun := &sclient.Tunnel{
 		InsecureSkipVerify: cfg.insecure,
 		ServerName:         cfg.servername,
-		Silent:             cfg.silent,
 		NextProtos:         parseOptionList(cfg.alpn),
 		TCPTimeout:         toSeconds(cfg.tcpTimeout),
 		TLSTimeout:         toSeconds(cfg.tlsTimeout),
@@ -244,10 +247,81 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := tun.DialAndListenContext(ctx); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "%s\n", err)
+	if err := cfg.run(ctx, tun); err != nil {
+		_, _ = fmt.Fprintf(cfg.stderr, "%s: %s\n", name, err)
 		os.Exit(1)
 	}
+}
+
+// run drives one tunnel: stdio for a pipe, a listener for a forwarded port.
+// What it says is the command's business: c.silent decides the progress lines,
+// c.stderr is where they go.
+func (c MainConfig) run(ctx context.Context, tun *sclient.Tunnel) error {
+	// stdio is one session, one dial: nothing to bind, nothing to probe.
+	if tun.LocalAddress == "-" || tun.LocalAddress == "|" {
+		local := sclient.StdioConn(tun.LocalAddress)
+		if !c.silent {
+			_, _ = fmt.Fprintf(c.stderr, "(connected to %s and reading from %s)\n",
+				tun.Remote(), local.RemoteAddr())
+		}
+		return tun.Serve(ctx, local)
+	}
+
+	if err := tun.Probe(ctx); err != nil {
+		_, _ = fmt.Fprintf(c.stderr, "[warn] '%s' may not be accepting connections: %s\n",
+			tun.Remote(), err)
+	}
+
+	ln, err := tun.Listen()
+	if err != nil {
+		return fmt.Errorf("local listener: %w", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	if !c.silent {
+		_, _ = fmt.Fprintf(c.stderr, "[listening] %s <= %s\n", tun.Remote(), tun.Local())
+	}
+
+	// Canceling ctx closes the listener, so Accept returns. Connections already
+	// running end on the same ctx.
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("local listener: %w", err)
+		}
+		go c.serve(ctx, tun, conn)
+	}
+}
+
+// serve runs one session. A failed session is reported; the listener keeps going.
+func (c MainConfig) serve(ctx context.Context, tun *sclient.Tunnel, local net.Conn) {
+	if !c.silent {
+		_, _ = fmt.Fprintf(c.stderr, "[connect] %s => %s\n", displayAddr(local.RemoteAddr()), tun.Remote())
+	}
+
+	err := tun.Serve(ctx, local)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		_, _ = fmt.Fprintf(c.stderr, "[error] %s: %s\n", displayAddr(local.RemoteAddr()), err)
+	}
+}
+
+func displayAddr(addr net.Addr) string {
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return addr.String()
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return net.JoinHostPort("localhost", port)
+	}
+	return addr.String()
 }
 
 // remoteAddr parses <host> or <host>:<port>; a bare host gets port 443.

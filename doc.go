@@ -14,19 +14,40 @@ See https://telebit.cloud/sclient for more info.
 
 # Package Basics
 
-In the simplest case you'll just be setting a ServerName and connection info:
+In the simplest case you set the connection info:
 
-	servername := "example.com"
+	tun := &sclient.Tunnel{
+		RemoteAddress: "example.com",
+		RemotePort:    443,
+		LocalAddress:  "localhost",
+		LocalPort:     3000,
+	}
+	ctx := context.Background()
 
-	sclient := &sclient.Tunnel{
-		ServerName:         servername,
-		RemoteAddress:      servername,
-		RemotePort:         443,
-		LocalAddress:       "localhost",
-		LocalPort:          3000,
+	listener, err := tun.Listen()
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		go func() { _ = tun.Serve(ctx, conn) }()
 	}
 
-	err := sclient.DialAndListen()
+Probe dials the remote once and hangs up. Listen binds the local address. Serve
+relays one accepted connection; canceling ctx ends the session in flight. The
+accept loop, the reporting, and the exit codes belong to the caller. Stdio is
+one dial with nothing to bind, so it needs no probe: `StdioConn("-")` is stdin
+and stdout as a `net.Conn`.
+
+# Deprecated
+
+`DialAndListen` is the v1.5.1 lifecycle in one call, progress lines on stderr.
+`Silent` quiets those lines; it says nothing about what a caller prints.
 
 # Try the CLI
 
