@@ -38,6 +38,31 @@ var (
 	date    = ""
 )
 
+// buildTimeLayout is how the build date is printed: date, time, and the
+// offset the build carried - no T, and no invented zone.
+const buildTimeLayout = "2006-01-02 15:04:05-07:00"
+
+// displayBuildDate turns the build date (RFC3339, as goreleaser, git, and
+// debug.ReadBuildInfo write it) into the display form. A date with no time is
+// left alone rather than padded out with a zone the build never had.
+func displayBuildDate(raw string) string {
+	when, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return when.Format(buildTimeLayout)
+}
+
+// parseBuildDate reads either form: the build date or the display form.
+func parseBuildDate(raw string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339, buildTimeLayout, time.DateOnly} {
+		if when, err := time.Parse(layout, raw); err == nil {
+			return when, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unrecognized build date %q", raw)
+}
+
 type MainConfig struct {
 	alpn       string
 	insecure   bool
@@ -58,7 +83,7 @@ func shortCommit(c string) string {
 func copyrightYears(buildDate string) string {
 	first := strconv.Itoa(licenseYear)
 
-	build, err := time.Parse(time.DateOnly, buildDate)
+	build, err := parseBuildDate(buildDate)
 	if err != nil || build.Year() < 1000 {
 		return first + "-present"
 	}
@@ -108,9 +133,7 @@ func init() {
 		date = "0001-01-01"
 	}
 	commit = shortCommit(commit)
-	if when, err := time.Parse(time.RFC3339, date); err == nil {
-		date = when.Format(time.DateOnly)
-	}
+	date = displayBuildDate(date)
 }
 
 func usage(fs *flag.FlagSet) {

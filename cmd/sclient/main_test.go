@@ -50,6 +50,8 @@ func TestCopyrightYears(t *testing.T) {
 		want string
 	}{
 		{"2026-11-23", "2018-2026"},
+		{"2026-11-23T09:12:03-05:00", "2018-2026"},
+		{"2026-11-23 09:12:03-05:00", "2018-2026"},
 		{"", "2018-present"},
 		{"0001-01-01", "2018-present"},
 		{"not a date", "2018-present"},
@@ -58,6 +60,27 @@ func TestCopyrightYears(t *testing.T) {
 	for _, c := range cases {
 		if got := copyrightYears(c.date); got != c.want {
 			t.Errorf("copyrightYears(%q): got %q, want %q", c.date, got, c.want)
+		}
+	}
+}
+
+func TestDisplayBuildDate(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"2026-11-24T14:31:14-05:00", "2026-11-24 14:31:14-05:00"},
+		{"2026-11-24T14:31:14Z", "2026-11-24 14:31:14+00:00"},
+		{"2026-11-24 14:31:14-05:00", "2026-11-24 14:31:14-05:00"},
+		{"2026-11-24", "2026-11-24"},
+		{"0001-01-01", "0001-01-01"},
+		{"", ""},
+		{"not a date", "not a date"},
+	}
+
+	for _, c := range cases {
+		if got := displayBuildDate(c.in); got != c.want {
+			t.Errorf("displayBuildDate(%q): got %q, want %q", c.in, got, c.want)
 		}
 	}
 }
