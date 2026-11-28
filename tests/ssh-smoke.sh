@@ -16,6 +16,8 @@ set -Cue
 #   ~/.config/agents/plain-hosts.tsv       :443 is ordinary HTTPS, :22 is ssh,
 #                                          no router in between -> expect ssh
 #
+# The same roles with RFC-reserved examples, run by hand: tests/manual-tests.md
+#
 # Usage, from the repository root:
 #   go build -o ./bin/sclient ./cmd/sclient
 #   sh tests/ssh-smoke.sh [routers|guests|plain|all]
