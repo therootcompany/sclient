@@ -22,7 +22,6 @@ builds:
       - linux
       - netbsd
       - openbsd
-      - plan9
       - solaris
       - wasip1
     goarch:
@@ -72,7 +71,7 @@ archives:
       - sclient
       - sclient-windows
     formats:
-      - tar.xz
+      - tar.zst
     format_overrides:
       - goos: windows
         formats:
